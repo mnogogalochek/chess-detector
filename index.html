@@ -42,7 +42,7 @@ details summary{cursor:pointer;color:var(--mu);padding:4px 0}details .in{margin-
 main,.bar{display:none}body.game main{display:grid}body.game .bar{display:flex;gap:8px;flex-wrap:wrap}.bar button{font-size:15px;padding:6px 14px}.bar select{width:auto}body.game #home,body.game #pl{display:none!important}
 </style></head><body><div class="wrap"><div id="home" class="wrap" style="padding:0;width:100%"><h1>Разбор шахматных партий</h1><p>Введи ник с chess.com: посмотри партии, ошибки и блестящие ходы.</p>
 <div class="card"><form id="nf"><input id="nick" aria-label="Ник на chess.com" placeholder="Ник на chess.com" autocapitalize="off" autocomplete="off" spellcheck="false" enterkeyhint="search"><button>Показать</button></form>
-<details><summary>Вставить ссылку на партию или PGN</summary><div class="in"><textarea id="q" aria-label="Ссылка или PGN" placeholder="https://www.chess.com/game/live/…"></textarea><button id="go">Разобрать партию</button><div id="oth" hidden><input id="on" aria-label="Ник игрока" placeholder="Ник игрока" autocapitalize="off"><button id="ogo">Искать</button></div></div></details></div></div>
+<details open><summary>Только что сыграл? Вставь партию</summary><div class="in"><p class="mu" style="margin:0;font-size:14px">В chess.com нажми «Поделиться» и вставь сюда весь текст вместе с никами и ссылкой. Обычно партия открывается сразу и попадает в список.</p><textarea id="q" aria-label="Ссылка или PGN" placeholder="Оцените эту #chess игру: … против … - https://www.chess.com/live/game/…"></textarea><button id="go">Разобрать партию</button><div id="oth" hidden><input id="on" aria-label="Ник игрока" placeholder="Ник игрока" autocapitalize="off"><button id="ogo">Искать</button></div></div></details></div></div>
 <div class="bar"><button id="back">← К партиям</button><button id="share">Поделиться</button><select id="dp" aria-label="Глубина анализа"><option value="500">Быстрый анализ</option><option value="1500">Глубокий анализ</option></select></div>
 <div id="en" role="status" hidden></div><div id="st" role="status"></div><progress id="prog" max="1" value="0" hidden></progress>
 <div id="pl" hidden><div class="card"><div class="phr"><div id="ph"></div><button id="rf">⟳ Обновить</button></div><div id="rt"></div></div>
@@ -2193,9 +2193,6 @@ async function api(u){let r;for(const v of[u,u+'?t='+Date.now()]){try{r=await fe
 if(!r)throw new Error('Нет связи с chess.com. Если страница открыта внутри чата, открой её в браузере (Chrome). Или вставь PGN партии.');
 if(r.status==404)throw new Error('Такого ника нет на chess.com. Проверь его.');if(!r.ok)throw new Error('chess.com ответил ошибкой '+r.status+'. Попробуй через минуту.');return r.json()}
 const months=async n=>(await api('https://api.chess.com/pub/player/'+encodeURIComponent(n.toLowerCase())+'/games/archives')).archives.reverse();
-async function find(id,names){for(const n of names){let a;try{a=await months(n)}catch(e){if(names.length>1&&/ника/.test(e.message))continue;throw e}
-for(const m of a){msg(`Ищу партию у ${n}: ${m.slice(-7)}…`);const g=(await api(m)).games.find(g=>g.url&&g.url.split(/[/?]/).includes(id));if(g)return g}}
-return null}
 let pend='';
 async function open_(){const t=$('q').value.trim();$('oth').hidden=true;if(!t)return msg('Сначала вставь ссылку на партию.',1);
 if(/\[White\s+"/.test(t)||(!/chess\.com/.test(t)&&/(^|\s)1\.\s*[a-hNO]/.test(t)))try{return await analyse(t)}catch(e){return msg(e.message,1)}
@@ -2232,7 +2229,16 @@ $('rt').innerHTML=tiles;$('pl').hidden=false;$('sres').hidden=true;$('games').in
 PL.ms=await months(PL.n);if(id!=pid)return false;await more(id);if(!keep)setHash(PL.name);msg('');return true}
 catch(e){if(id==pid)msg(e.message,1);return false}}
 async function nextMonth(){if(PL.mi>=PL.ms.length)return false;const id=pid,m=PL.ms[PL.mi],j=await api(m);if(id!=pid)return false;PL.mi++;
-PL.g.push(...j.games.filter(g=>g.pgn&&g.url&&g.rules=='chess').sort((a,b)=>b.end_time-a.end_time));return true}
+addG(j.games);if(PL.mi==1)addG(extra(PL.n));return true}
+// Свежие партии, найденные у соперника, хранятся в браузере, пока их не отдаст сам chess.com
+const extra=n=>{try{return JSON.parse(LS.get('extra:'+n)||'[]')}catch(e){return[]}};
+const hasP=(g,n)=>[g.white,g.black].some(x=>x.username.toLowerCase()==n);
+function addG(a){const h=new Set(PL.g.map(gid));let k=0;for(const g of a)if(g.pgn&&g.url&&g.rules=='chess'&&!h.has(gid(g))){PL.g.push(g);h.add(gid(g));k++}PL.g.sort((x,y)=>y.end_time-x.end_time);return k}
+function keep(a,n){const old=extra(n),h=new Set(old.map(gid)),slim=a.filter(g=>g.pgn&&g.rules=='chess'&&!h.has(gid(g))).map(({url,pgn,rules,time_class,end_time,accuracies,white,black})=>({url,pgn,rules,time_class,end_time,accuracies,white:{username:white.username,rating:white.rating,result:white.result},black:{username:black.username,rating:black.rating,result:black.result}}));
+if(slim.length)LS.set('extra:'+n,JSON.stringify([...slim,...old].sort((x,y)=>y.end_time-x.end_time).slice(0,40)))}
+const recent=async n=>{const a=[];for(const m of(await months(n)).slice(0,2)){a.push(...(await api(m)).games);if(a.length>=30)break}return a};
+async function fromOpp(n,max,id){const seen=[],top=PL.g.length?PL.g[0].end_time:0;let k=0;for(const g of PL.g){const o=(g.white.username.toLowerCase()==n?g.black:g.white).username.toLowerCase();if(!seen.includes(o))seen.push(o);if(seen.length>=max)break}
+for(const o of seen){if(id!=pid)return k;try{const a=(await recent(o)).filter(g=>hasP(g,n)&&g.end_time>=top-86400);if(id!=pid)return k;keep(a,n);k+=addG(a)}catch(e){}}return k}
 const filt=()=>PL.g.filter(g=>PL.f=='all'||g.time_class==PL.f);
 async function more(id){let k=0;while(filt().length<PL.shown&&k++<12&&await nextMonth());if(id==pid)list2()}
 function list2(){const a=filt();$('games').innerHTML=a.slice(0,PL.shown).map(g=>{const x=resOf(g),ac=g.accuracies&&g.accuracies[x.w?'white':'black'];return`<button data-id="${gid(g)}"><b style="color:${x.r[1]}">${x.r[0]}</b><span>${x.w?'⚪':'⚫'} против ${esc(x.o.username)} <small>${x.o.rating}</small></span><span class="rt2">${TC[g.time_class]||''}${ac?', точность '+ac.toFixed(0):''}<br>${day(g.end_time)}</span></button>`}).join('')||'<p class="mu">Партий такого типа не нашлось.</p>';
@@ -2242,10 +2248,16 @@ $('more').onclick=async()=>{$('more').disabled=true;PL.shown+=20;try{await more(
 function openGame(g,at){stStop();setHash(PL.name+'/'+gid(g));document.body.className='game';analyse(g.pgn,at).catch(e=>msg(e.message,1))}
 let rfB=false;
 $('rf').onclick=async()=>{if(rfB||!PL.n)return;rfB=true;$('rf').disabled=true;$('rf').textContent='Обновляю…';const old=new Set(PL.g.map(gid)),top=Math.max(0,...PL.g.map(g=>g.end_time)),f=PL.f,n=PL.name;NC=true;
-try{if(await openPlayer(n)){const k=PL.g.filter(g=>g.end_time>=top&&!old.has(gid(g))).length;if(f!='all'){PL.f=f;await more(pid)}msg(k?'Новых партий: '+k+'.':'Новых партий пока нет. Свежая партия может появиться на chess.com через несколько минут.')}}
+try{if(await openPlayer(n)){msg('Ищу свежие партии у последних соперников…');await fromOpp(PL.n,4,pid);const k=PL.g.filter(g=>g.end_time>=top&&!old.has(gid(g))).length;PL.f=f;if(f!='all')await more(pid);else list2();msg(k?'Новых партий: '+k+'.':'Новых партий пока нет: chess.com отдаёт список с задержкой, иногда до 12 часов. Чтобы увидеть партию сразу, вставь её текст из «Поделиться» в поле выше.')}}
 finally{NC=false;rfB=false;$('rf').disabled=false;$('rf').textContent='⟳ Обновить'}};
 $('games').onclick=e=>{const b=e.target.closest('button');if(b)openGame(PL.g.find(g=>gid(g)==b.dataset.id))};
-function start(g){if(g.rules&&g.rules!='chess')return msg('Это не обычные шахматы, такой вариант сайт не разбирает.',1);if(!g.pgn)return msg('В этой партии нет ходов.',1);document.body.className='game';if(PL.n&&!PL.g.some(x=>gid(x)==gid(g))&&[g.white,g.black].some(x=>x.username.toLowerCase()==PL.n))PL.g.push(g);analyse(g.pgn).catch(e=>msg(e.message,1))}
+function start(g){if(g.rules&&g.rules!='chess')return msg('Это не обычные шахматы, такой вариант сайт не разбирает.',1);if(!g.pgn)return msg('В этой партии нет ходов.',1);document.body.className='game';const me=nick().toLowerCase();if(me&&hasP(g,me))keep([g],me);if(PL.n&&hasP(g,PL.n)){addG([g]);list2();setHash(PL.name+'/'+gid(g))}analyse(g.pgn).catch(e=>msg(e.message,1))}
+// Поиск по ссылке: сначала соперник (у него партия обычно свежее), потом сам игрок
+async function find(id,names){const me=nick().toLowerCase(),o=[...names.filter(n=>n!=me),...names.filter(n=>n==me)];let err;const was=NC;NC=true;
+try{for(const n of o){msg(`Ищу партию у ${n}…`);try{const g=(await recent(n)).find(g=>g.url&&gid(g)==id);if(g)return g}catch(e){err=e}}}finally{NC=was}
+for(const n of o){let a;try{a=await months(n)}catch(e){err=e;continue}for(const m of a.slice(1)){msg(`Ищу партию у ${n}: ${m.slice(-7)}…`);const g=(await api(m)).games.find(g=>g.url&&gid(g)==id);if(g)return g}}
+if(err&&o.length==1)throw err;return null}
+$('q').addEventListener('paste',()=>setTimeout(()=>{if(/chess\.com\/.*\d{6,}/.test($('q').value))open_()},0));
 $('back').onclick=()=>{run++;kill();stop();$('prog').hidden=true;msg('');document.body.className='';if(PL.n){setHash(PL.name);$('pl').scrollIntoView()}else history.pushState(null,'','#')};
 $('share').onclick=async()=>{const u=location.href;try{if(navigator.share&&/Mobi/.test(navigator.userAgent))return await navigator.share({url:u});await navigator.clipboard.writeText(u);$('share').textContent='Ссылка скопирована'}catch(e){if(e.name!='AbortError')prompt('Скопируй ссылку:',u)}setTimeout(()=>$('share').textContent='Поделиться',2000)};
 
